@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text to Farm pipeline</title>
+<meta name="claude:search" content="A one-page diagram of how a chat message flows through the Text to Farm assistant: seven LangGraph steps from the browser to the reply, which steps call an LLM, and where short-term and long-term memory are kept. Below it: what each step does, how pond readings are resolved, the confidence tiers, memory, saving and a worked example. An architecture explainer or flowchart.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#0d1c24);--ink:light-dark(#13242e,#e3eef2);--soft:light-dark(#4a5d68,#9fb6c0);
+ --sea:light-dark(#bfe3ee,#12303b);--land:light-dark(#fbfbf2,#102731);--line:light-dark(#9cc3cf,#2c5664);
+ --acc:light-dark(#d6127e,#ff5fae);--brown:light-dark(#a8551b,#e0955c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.hero{background:var(--sea)}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.05;font-weight:800;margin:0 0 12px;max-width:22ch}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;font-weight:800;margin:0 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:17px;color:var(--soft)}
+.scroll{overflow-x:auto}
+figure{margin:20px 0 0}
+figure svg{display:block;width:100%;min-width:760px;height:auto;color:var(--ink)}
+figcaption{font-size:14px;color:var(--soft);margin-top:10px;max-width:80ch}
+nav{display:flex;gap:18px;flex-wrap:wrap;margin-top:18px;font-size:15px}
+nav a{color:var(--ink);font-weight:600}
+.alt{background:var(--land)}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));margin-top:18px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.alt .card{background:var(--bg)}
+.card h3{margin:0 0 4px;font-size:18px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:1px 9px;border-radius:99px;border:1.5px solid var(--line);color:var(--soft);margin-left:6px}
+.tag.llm{border-color:var(--acc);color:var(--acc)}
+.card p{font-size:15px;margin:6px 0 0}
+.file{font-size:13px;color:var(--soft);margin-top:8px}
+ol.steps{list-style:none;padding:0;margin:18px 0 0;display:grid;gap:10px;max-width:900px}
+ol.steps li{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:14px;padding:12px 16px;border-left:4px solid var(--line);background:var(--bg)}
+ol.steps li b{font-weight:600}
+ol.steps li.hit{border-left-color:var(--acc)}
+@media(max-width:600px){ol.steps li{grid-template-columns:1fr;gap:2px}}
+.bar{display:flex;height:54px;border-radius:8px;overflow:hidden;margin-top:18px;font-weight:600;font-size:15px}
+.bar div{display:flex;align-items:center;padding-inline:12px}
+.lo{width:50%;background:var(--sea)}.me{width:35%;background:light-dark(#f3d6b8,#4a3220)}.hi{width:15%;background:light-dark(#f7c1dd,#5a1d3d)}
+.axis{display:flex;justify-content:space-between;font-size:13px;color:var(--soft);margin-top:4px;position:relative}
+.axis span:nth-child(2){position:absolute;left:50%;transform:translateX(-50%)}
+.axis span:nth-child(3){position:absolute;left:85%;transform:translateX(-50%)}
+table{border-collapse:collapse;width:100%;margin-top:16px;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--soft)}
+.big{font-size:22px;font-weight:800;color:var(--acc)}
+code{font-size:14px;overflow-wrap:anywhere}
+.two{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));margin-top:18px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<section class="band hero"><div class="in">
+ <h1>Three LLM calls read and write; code decides everything else</h1>
+ <p class="lede">Every chat message runs through seven steps. The LLM turns your text into readings and writes the reply; plain code checks ponds, fills numbers by range, scores confidence and decides what to ask next. Nothing is saved until you tap Save.</p>
+ <div class="scroll">
+ <figure>
+ <svg viewBox="0 0 1200 560" role="img" aria-label="Pipeline: the browser posts each message to seven steps in order - entry, classify, extract readings, resolve pond, validate, responder and summarize. Classify, extract and responder call an LLM; chat messages skip straight from classify to responder. Each chat's history is kept in memory.db; ponds, readings and remembered facts in farm.db.">
+  <defs>
+   <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+   <marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker>
+  </defs>
+  <g font-family="Overpass, system-ui, sans-serif" font-size="13" fill="currentColor">
+
+   <!-- browser -->
+   <rect x="20" y="24" width="300" height="64" rx="8" fill="var(--bg)" stroke="currentColor" stroke-width="1.5"/>
+   <text x="170" y="52" text-anchor="middle" font-weight="800" font-size="15">Browser</text>
+   <text x="170" y="72" text-anchor="middle">chat · review card · Save all</text>
+
+   <!-- request down into entry -->
+   <line x1="95" y1="88" x2="95" y2="196" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+   <text x="104" y="140">message +</text><text x="104" y="156">drafts per pond</text>
+
+   <!-- reply back up -->
+   <polyline points="960,206 960,56 324,56" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)"/>
+   <text x="640" y="48" text-anchor="middle">reply + updated drafts, streamed (SSE)</text>
+
+   <!-- skip path classify -> responder -->
+   <polyline points="260,198 260,150 920,150 920,196" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#ar)"/>
+   <text x="590" y="142" text-anchor="middle">chat · unrelated · other form: no readings, straight to the reply</text>
+
+   <!-- main row -->
+   <g>
+    <rect x="20"   y="200" width="140" height="70" rx="8" fill="var(--bg)" stroke="currentColor" stroke-width="1.5"/>
+    <rect x="190"  y="200" width="140" height="70" rx="8" fill="var(--bg)" stroke="var(--acc)" stroke-width="3"/>
+    <rect x="360"  y="200" width="140" height="70" rx="8" fill="var(--bg)" stroke="var(--acc)" stroke-width="3"/>
+    <rect x="530"  y="200" width="140" height="70" rx="8" fill="var(--bg)" stroke="currentColor" stroke-width="1.5"/>
+    <rect x="700"  y="200" width="140" height="70" rx="8" fill="var(--bg)" stroke="currentColor" stroke-width="1.5"/>
+    <rect x="870"  y="200" width="140" height="70" rx="8" fill="var(--bg)" stroke="var(--acc)" stroke-width="3"/>
+    <rect x="1040" y="200" width="140" height="70" rx="8" fill="var(--bg)" stroke="var(--acc)" stroke-width="2" stroke-dasharray="5 4"/>
+   </g>
+   <g text-anchor="middle">
+    <text x="90"   y="230" font-weight="800" font-size="14">1 entry</text><text x="90" y="250">load context</text>
+    <text x="260"  y="230" font-weight="800" font-size="14">2 classify</text><text x="260" y="250">what kind of message?</text>
+    <text x="430"  y="230" font-weight="800" font-size="14">3 extract</text><text x="430" y="250">text → pond entries</text>
+    <text x="600"  y="230" font-weight="800" font-size="14">4 resolve pond</text><text x="600" y="250">check · fill · next question</text>
+    <text x="770"  y="230" font-weight="800" font-size="14">5 validate</text><text x="770" y="250">ranges · confidence</text>
+    <text x="940"  y="230" font-weight="800" font-size="14">6 responder</text><text x="940" y="250">write the reply</text>
+    <text x="1110" y="230" font-weight="800" font-size="14">7 summarize</text><text x="1110" y="250">fold old turns</text>
+   </g>
+   <g fill="var(--acc)" font-weight="600" text-anchor="middle" font-size="12">
+    <text x="260" y="288">LLM</text><text x="430" y="288">LLM</text><text x="940" y="288">LLM</text><text x="1110" y="288">LLM, chats over 16 msgs</text>
+   </g>
+   <g stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)">
+    <line x1="160" y1="235" x2="186" y2="235"/><line x1="330" y1="235" x2="356" y2="235"/>
+    <line x1="500" y1="235" x2="526" y2="235"/><line x1="670" y1="235" x2="696" y2="235"/>
+    <line x1="840" y1="235" x2="866" y2="235"/><line x1="1010" y1="235" x2="1036" y2="235"/>
+   </g>
+   <text x="343" y="226" text-anchor="middle" font-size="11">farm</text>
+
+   <!-- stores -->
+   <rect x="20" y="430" width="300" height="100" rx="8" fill="var(--land)" stroke="var(--brown)" stroke-width="1.5"/>
+   <text x="170" y="460" text-anchor="middle" font-weight="800" font-size="15">memory.db · short-term</text>
+   <text x="170" y="482" text-anchor="middle">one chat: last 10 messages, summary,</text>
+   <text x="170" y="500" text-anchor="middle">drafts per pond, the open question</text>
+
+   <rect x="370" y="430" width="810" height="100" rx="8" fill="var(--land)" stroke="var(--brown)" stroke-width="1.5"/>
+   <text x="775" y="460" text-anchor="middle" font-weight="800" font-size="15">farm.db · long-term</text>
+   <text x="775" y="482" text-anchor="middle">ponds and locations · form fields and valid ranges · saved readings</text>
+   <text x="775" y="500" text-anchor="middle">remembered facts about you ("Calls P3 the big pond") · audit log</text>
+
+   <!-- store arrows -->
+   <line x1="90" y1="274" x2="90" y2="426" stroke="var(--brown)" stroke-width="1.5" marker-start="url(#ar)" marker-end="url(#ar)"/>
+   <text x="100" y="360" fill="var(--brown)">load / save</text><text x="100" y="376" fill="var(--brown)">this chat</text>
+
+   <polyline points="400,426 400,380 120,380 120,274" fill="none" stroke="var(--brown)" stroke-width="1.5" marker-end="url(#ar)"/>
+   <text x="260" y="372" text-anchor="middle" fill="var(--brown)">facts + 8 latest readings</text>
+
+   <line x1="260" y1="274" x2="470" y2="426" stroke="var(--brown)" stroke-width="1.5" marker-end="url(#ar)"/>
+   <text x="380" y="330" fill="var(--brown)">remember / forget</text>
+
+   <line x1="600" y1="426" x2="600" y2="274" stroke="var(--brown)" stroke-width="1.5" marker-end="url(#ar)"/>
+   <text x="608" y="360" fill="var(--brown)">pond exists?</text><text x="608" y="376" fill="var(--brown)">location</text>
+
+   <line x1="770" y1="426" x2="770" y2="274" stroke="var(--brown)" stroke-width="1.5" marker-end="url(#ar)"/>
+   <text x="778" y="368" fill="var(--brown)">valid ranges</text>
+
+  </g>
+ </svg>
+ <figcaption>Pink boxes call the LLM (router model for 2, 3 and 7; responder model for 6). The dashed path is taken by greetings, questions and unrelated remarks, so they cost two LLM calls instead of three. Brown arrows are reads and writes to the two databases.</figcaption>
+ </figure>
+ </div>
+ <nav class="scroll"><a href="#steps">Each step</a><a href="#ponds">Ponds and numbers</a><a href="#confidence">Confidence</a><a href="#memory">Memory</a><a href="#save">Saving</a><a href="#example">Worked example</a></nav>
+</div></section>
+
+<section class="band" id="steps"><div class="in">
+ <h2>Each step has one job</h2>
+ <p class="lede">The LLM handles language; every decision that must be right every time is code.</p>
+ <div class="grid" id="stepCards"></div>
+</div></section>
+
+<section class="band alt" id="ponds"><div class="in">
+ <h2>Step 4 settles each pond, then asks one thing</h2>
+ <p class="lede">A message can name several ponds. Each pond is resolved on its own, in the order you wrote them; the first pond that still needs something gets the next question.</p>
+ <div class="two">
+  <div>
+   <h3>The pond</h3>
+   <ol class="steps" id="pondSteps"></ol>
+  </div>
+  <div>
+   <h3>A number sent without "DO" or "temp"</h3>
+   <ol class="steps" id="numSteps"></ol>
+  </div>
+ </div>
+</div></section>
+
+<section class="band" id="confidence"><div class="in">
+ <h2>Confidence is the weakest item, worked out in code</h2>
+ <p class="lede">Each pond, reading and bare number gets a score; a pond's score is its lowest one, and with several ponds the lowest pond decides. High confidence never saves by itself – you always review and tap Save.</p>
+ <div class="bar" aria-hidden="true"><div class="lo">Low – ask first</div><div class="me">Medium – double-check</div><div class="hi">High</div></div>
+ <div class="axis"><span>0</span><span>0.50</span><span>0.85</span><span>1.0</span></div>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>What the item is</th><th>Score</th><th>Tier</th><th>Example</th></tr></thead>
+  <tbody id="scoreRows"></tbody>
+ </table></div>
+</div></section>
+
+<section class="band alt" id="memory"><div class="in">
+ <h2>Two kinds of memory, two places</h2>
+ <div class="two">
+  <div class="card"><h3>Short-term: this chat</h3>
+   <p>Kept in <code>backend/memory.db</code> under the chat's session id, so it survives a backend restart; the browser also keeps the chat, so it survives a page reload.</p>
+   <p>The last 10 messages go to the LLM word for word. Past 16 messages, step 7 folds the older ones into a short summary instead of forgetting them.</p>
+   <p>It holds the drafts per pond and the open question, which is how "DO" or "ignore it" is understood as an answer. <b>✎ New</b> starts a new session with an empty short-term memory.</p></div>
+  <div class="card"><h3>Long-term: every chat</h3>
+   <p>Kept in <code>backend/farm.db</code>, shared by all your chats.</p>
+   <p>Facts about you – your name, pond nicknames, habits – are written by step 2 in the same LLM call that classifies the message, so remembering costs no extra call. Saying "forget that" removes one.</p>
+   <p>Your 8 latest saved readings are loaded each turn, so "what DO did I give P3?" gets a real answer – or an honest "I don't have that".</p></div>
+ </div>
+</div></section>
+
+<section class="band" id="save"><div class="in">
+ <h2>Save all is all or nothing</h2>
+ <ol class="steps" id="saveSteps"></ol>
+</div></section>
+
+<section class="band alt" id="example"><div class="in">
+ <h2>Worked example: one message, three ponds</h2>
+ <p class="lede">You type <code>P1 5.6 28 35 P3 4.8 P7 28 5.3</code> – no reading words at all, and P7 does not exist.</p>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Step</th><th>Result</th></tr></thead>
+  <tbody id="exRows"></tbody>
+ </table></div>
+ <p style="margin-top:14px">Two questions instead of seven: which P1 temperature, and which pond P7 is. Then the review card shows all three ponds with "Please double-check" and one <b>Save all</b>.</p>
+</div></section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const steps = [
+ ["1 entry", false, "Loads ponds, form fields and your last pond from farm.db, plus long-term memory: remembered facts and your 8 latest saved readings. Drops an open question you already answered on the review card.", "app/agent/nodes/entry.py"],
+ ["2 classify", true, "Decides the kind of message: farm entry, answer to the open question, chat, unrelated, or a form not supported yet. The same call returns facts to remember or forget.", "app/agent/nodes/classify.py"],
+ ["3 extract", true, "Reads the message into one entry per pond: pond, DO, temperature, time slot, depth and numbers without a label. Fixes typos (\"oxgen\", \"pnd 3\", \"4..8\") and nicknames. Each entry echoes an id, so answers stay on the right pond.", "app/agent/tools/extract_readings.py"],
+ ["4 resolve pond", false, "Per pond: does it exist, fill its location, fill bare numbers by range, spot two values for one reading, and pick the single next question.", "app/agent/tools/resolve_pond.py"],
+ ["5 validate", false, "Range and completeness checks per pond, the confidence score, and whether everything is ready for the review card. A value to resend becomes a tracked question.", "app/agent/tools/validate.py"],
+ ["6 responder", true, "Writes the polite reply from the facts code hands it, with the chat history and your remembered facts. The \"Got it: …\" line is built in code so it always confirms the right number.", "app/agent/nodes/responder.py"],
+ ["7 summarize", true, "Only when a chat passes 16 messages: folds the older ones into a short summary and keeps the last 10 word for word. Runs after the reply is written.", "app/agent/nodes/summarize.py"],
+];
+$("stepCards").innerHTML = steps.map(([n, llm, t, f]) =>
+ `<div class="card"><h3>${n}<span class="tag${llm ? " llm" : ""}">${llm ? "LLM" : "code"}</span></h3><p>${t}</p><div class="file">backend/${f}</div></div>`).join("");
+
+const li = (rows) => rows.map(([a, b, hit]) => `<li${hit ? ' class="hit"' : ""}><b>${a}</b><span>${b}</span></li>`).join("");
+$("pondSteps").innerHTML = li([
+ ["No pond named", "Use your last pond, marked guessed → ask \"Is this for P3?\""],
+ ["Pond not in the list", "Marked invalid → ask \"Couldn't find P7, choose P1–P4\"", true],
+ ["Pond found", "Location filled automatically"],
+ ["Same pond twice", "Merged into one entry"],
+]);
+$("numSteps").innerHTML = li([
+ ["Fits only DO (0–20)", "Filled as DO, flagged \"please double-check\"", true],
+ ["Fits only temp (18–36)", "Filled as temperature, flagged \"please double-check\"", true],
+ ["Two for one reading", "Ask \"28 or 35 – which is right?\""],
+ ["Fits both (18–20) or neither", "Ask \"Is 19 DO or temperature?\""],
+]);
+
+const scores = [
+ ["Typed, picked or confirmed by you", "1.0", "high", "Pond chosen on the card"],
+ ["Read exactly as written", "0.95", "high", "\"DO 5\", \"p3\""],
+ ["Typo fixed by the LLM", "0.70", "medium", "\"oxgen 6\", \"pnd 3\""],
+ ["Valid but outside the normal range", "0.70", "medium", "DO 2 (low oxygen)"],
+ ["Bare number placed by its range", "0.65", "medium", "\"p3 4.8\" → DO 4.8"],
+ ["Bare number that could be either", "0.35", "low", "\"p2 19\""],
+ ["Two values for one reading", "0.30", "low", "temperature 28 or 35"],
+ ["Pond guessed from your last pond", "0.30", "low", "\"do 5\" with no pond"],
+ ["Out of the valid range", "0.10", "low", "temperature 45"],
+ ["Pond missing or not found", "0", "low", "P7"],
+];
+$("scoreRows").innerHTML = scores.map(([a, s, t, e]) => `<tr><td>${a}</td><td class="big">${s}</td><td>${t}</td><td>${e}</td></tr>`).join("");
+
+$("saveSteps").innerHTML = li([
+ ["Review card", "One section per pond; edit any value, remove a pond, then Save all"],
+ ["Checked again on the server", "Every pond: exists, confirmed, values in range, not listed twice"],
+ ["Any problem", "Nothing is saved; the message names the pond to fix", true],
+ ["All fine", "Every pond saved in one transaction, plus the audit log and your last pond"],
+ ["Afterwards", "\"Saved: P1 …, P3 …\" in the chat and the drafts are cleared"],
+]);
+
+const ex = [
+ ["2 classify", "Farm entry"],
+ ["3 extract", "P1: 5.6, 28, 35 · P3: 4.8 · P7: 28, 5.3 – all without labels"],
+ ["4 resolve", "P1: DO 5.6 by range; 28 and 35 both temperature-only → which one? · P3: DO 4.8 by range · P7: not found; temperature 28 and DO 5.3 by range"],
+ ["5 validate", "Not ready. Next question: P1, 28 or 35"],
+ ["6 responder", "\"For P1 you sent two temperature values, 28 and 35 – which one is right?\""],
+ ["Your next replies", "\"28\" → then \"Couldn't find P7, choose P1–P4\" → \"P2\" → review card"],
+];
+$("exRows").innerHTML = ex.map(([a, b]) => `<tr><td><b>${a}</b></td><td>${b}</td></tr>`).join("");
+}
+</script>
+</body>
+</html>
